@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Curling Clash</title>
+<style>body{margin:0;background:#0b1d33;color:#fff;font-family:system-ui;text-align:center}canvas{background:#dff3ff;border-radius:12px;max-width:96vw;height:auto;touch-action:none}button{padding:10px 18px;border-radius:8px;border:0;font-size:16px;cursor:pointer}#hud{padding:10px;font-size:18px}</style></head>
+<body><h1>🥌 Curling Clash</h1>
+<div id="hud"></div>
+<canvas id="c" width="520" height="760"></canvas>
+<p>Drag back from the stone to aim (angle + power), release to throw.<br>While your stone slides: move mouse / swipe rapidly, or hold <b>SPACE</b>, to sweep — sweeping reduces friction and keeps it straighter.<br>8 stones per end (4 you 🔴 / 4 AI 🔵), 3 ends. Closest stones to the button score.</p>
+<button onclick="reset()">Restart Match</button>
+<script>
+const cv=document.getElementById('c'),x=cv.getContext('2d'),hud=document.getElementById('hud');
+const W=520,H=760,house={x:260,y:150,r:110},R=18;
+let stones=[],turn='you',thrown={you:0,ai:0},end=1,score={you:0,ai:0},state='aim',drag=null,msg='',sweep=0,keys={};
+addEventListener('keydown',e=>keys[e.code]=1);addEventListener('keyup',e=>keys[e.code]=0);
+function reset(){stones=[];thrown={you:0,ai:0};end=1;score={you:0,ai:0};turn='you';state='aim';msg='Your throw';draw()}
+function newStone(owner){return{x:260,y:660,vx:0,vy:0,owner,moving:false,dead:false}}
+let cur=newStone('you');
+function pos(e){const r=cv.getBoundingClientRect(),t=e.touches?e.touches[0]:e;return{x:(t.clientX-r.left)*W/r.width,y:(t.clientY-r.top)*H/r.height}}
+cv.addEventListener('pointerdown',e=>{if(state=='aim'&&turn=='you')drag=pos(e)});
+cv.addEventListener('pointermove',e=>{if(state=='slide')sweep=Math.min(1,sweep+.25);if(drag)drag.p=pos(e);draw()});
+cv.addEventListener('pointerup',e=>{if(!drag)return;const p=pos(e),dx=cur.x-p.x,dy=cur.y-p.y,pw=Math.min(16,Math.hypot(dx,dy)/18);
+ if(pw>1){cur.vx=dx/18;cur.vy=dy/18;const m=Math.hypot(cur.vx,cur.vy);if(m>16){cur.vx*=16/m;cur.vy*=16/m}cur.moving=true;stones.push(cur);thrown.you++;state='slide'}drag=null});
+function aiThrow(){cur=newStone('ai');const tx=house.x+(Math.random()*70-35),ty=house.y+(Math.random()*70-35);
+ // choose velocity so friction stops near target: v^2/(2a)=d, a~0.055/frame approx via exponential model calibrated below
+ const dx=tx-cur.x,dy=ty-cur.y,d=Math.hypot(dx,dy),sp=Math.sqrt(d)*0.62*(0.94+Math.random()*0.12);
+ cur.vx=dx/d*sp;cur.vy=dy/d*sp;cur.moving=true;stones.push(cur);thrown.ai++;state='slide';msg='AI throws…'}
+function physics(){
+ let any=false;
+ for(const s of stones){if(s.dead)continue;const sp=Math.hypot(s.vx,s.vy);if(sp>0.03){any=true;
+   const sweeping=(s.owner=='you'&&(keys.Space||sweep>0.2));
+   const fric=sweeping?0.992:0.986; s.vx*=fric;s.vy*=fric;
+   if(!sweeping)s.vx+=0.006*Math.sign(s.vx||1); // curl
+   s.x+=s.vx;s.y+=s.vy;
+   if(s.x<R||s.x>W-R||s.y<30||s.y>H-10)s.dead=true;
+ }else{s.vx=s.vy=0;s.moving=false}}
+ // collisions elastic equal mass
+ for(let i=0;i<stones.length;i++)for(let j=i+1;j<stones.length;j++){const a=stones[i],b=stones[j];if(a.dead||b.dead)continue;
+  const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(d>0&&d<2*R){const nx=dx/d,ny=dy/d,overlap=(2*R-d)/2;a.x-=nx*overlap;a.y-=ny*overlap;b.x+=nx*overlap;b.y+=ny*overlap;
+   const p=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;if(p>0){a.vx-=p*nx;a.vy-=p*ny;b.vx+=p*nx;b.vy+=p*ny}}}
+ sweep*=0.9;
+ if(state=='slide'&&!any)nextTurn();
+}
+function nextTurn(){
+ if(thrown.you>=4&&thrown.ai>=4)return scoreEnd();
+ turn=(turn=='you')?'ai':'you';
+ if(turn=='ai'){msg='AI thinking…';state='wait';setTimeout(aiThrow,700)}
+ else{cur=newStone('you');state='aim';msg='Your throw'}
+}
+function scoreEnd(){
+ const live=stones.filter(s=>!s.dead&&Math.hypot(s.x-house.x,s.y-house.y)<house.r+R)
+   .sort((a,b)=>Math.hypot(a.x-house.x,a.y-house.y)-Math.hypot(b.x-house.x,b.y-house.y));
+ let pts=0,winner=null;
+ if(live.length){winner=live[0].owner;for(const s of live){if(s.owner==winner)pts++;else break}score[winner]+=pts}
+ msg=`End ${end}: ${winner?(winner=='you'?'You':'AI')+' +'+pts:'blank'}`;
+ if(end>=3){state='over';msg+=score.you>score.ai?' — 🏆 YOU WIN!':score.you<score.ai?' — AI wins':' — Draw!'}
+ else{end++;stones=[];thrown={you:0,ai:0};turn='you';cur=newStone('you');state='aim';msg+=' · Your throw'}
+}
+function draw(){
+ x.clearRect(0,0,W,H);
+ // rink lines
+ x.strokeStyle='#7db8dd';x.lineWidth=3;x.beginPath();x.moveTo(260,40);x.lineTo(260,720);x.stroke();
+ x.beginPath();x.moveTo(40,house.y);x.lineTo(480,house.y);x.stroke();
+ // house rings
+ [[110,'#3a7bd5'],[82,'#fff'],[54,'#e33'],[26,'#fff'],[10,'#3a7bd5']].forEach(([r,c])=>{x.fillStyle=c;x.beginPath();x.arc(house.x,house.y,r,0,7);x.fill()});
+ // hog line
+ x.strokeStyle='#e33';x.beginPath();x.moveTo(40,520);x.lineTo(480,520);x.stroke();
+ for(const s of stones){if(s.dead)continue;stone(s)}
+ if(state=='aim'&&turn=='you'){stone(cur);
+   if(drag&&drag.p){x.strokeStyle='#f80';x.lineWidth=4;x.setLineDash([8,6]);x.beginPath();x.moveTo(cur.x,cur.y);
+     x.lineTo(cur.x+(cur.x-drag.p.x),cur.y+(cur.y-drag.p.y));x.stroke();x.setLineDash([]);
+     const pw=Math.min(100,Math.hypot(cur.x-drag.p.x,cur.y-drag.p.y)/2.9);
+     x.fillStyle='#333';x.fillRect(160,720,200,14);x.fillStyle=pw>80?'#e33':'#2a2';x.fillRect(160,720,2*pw,14);
+     x.fillStyle='#333';x.font='14px system-ui';x.fillText('Power '+Math.round(pw)+'%',230,716)}}
+ if(state=='slide'&&(keys.Space||sweep>0.2)){x.fillStyle='#06c';x.font='bold 22px system-ui';x.fillText('🧹 SWEEPING!',190,60)}
+ hud.textContent=`End ${Math.min(end,3)}/3 · You ${score.you} — ${score.ai} AI · Stones You ${thrown.you}/4 AI ${thrown.ai}/4 · ${msg}`;
+}
+function stone(s){x.fillStyle='#9aa5ad';x.beginPath();x.arc(s.x,s.y,R,0,7);x.fill();x.strokeStyle='#555';x.stroke();
+ x.fillStyle=s.owner=='you'?'#e33':'#26c';x.beginPath();x.arc(s.x,s.y,11,0,7);x.fill();
+ x.strokeStyle='#fff';x.lineWidth=3;x.beginPath();x.arc(s.x,s.y-2,6,Math.PI,0);x.stroke()}
+function loop(){physics();draw();requestAnimationFrame(loop)}
+reset();loop();
+</script></body></html>
